@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Автопродажи</title>
+  <link rel="stylesheet" href="{{ url_for('assets', name='style.css') }}">
+  <!-- Браузер загружает app.js, который компилируется из app.ts. -->
+  <script type="module" src="{{ url_for('assets', name='app.js') }}"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner"><h1>Автопродажи</h1></div>
+  </header>
+
+  <main class="wrap">
+    <section class="catalog" id="catalog" aria-labelledby="catalog-heading">
+      <div class="catalog-head">
+        <div class="section-heading">
+          <h2 id="catalog-heading">Объявления</h2>
+          <span class="count" id="match-count" aria-live="polite"></span>
+        </div>
+        <div class="search-row">
+          <div class="search-box">
+            <label for="search">Марка, модель или год</label>
+            <input id="search" type="search" placeholder="Например, BMW 330i" autocomplete="off" spellcheck="false" maxlength="100" aria-controls="listings">
+          </div>
+          <button class="secondary" type="button" id="open-filter" aria-haspopup="dialog" aria-controls="filter-panel">Фильтр</button>
+        </div>
+        <div class="sort-row">
+          <!-- Значение передаёт TypeScript имя поля и направление сортировки. -->
+          <div class="sort-box">
+            <label for="sort">Сортировка</label>
+            <select id="sort" aria-controls="listings">
+              <option value="">По умолчанию</option>
+              <option value="price:desc">Дороже</option>
+              <option value="price:asc">Дешевле</option>
+              <option value="model_year:desc">Новее</option>
+              <option value="model_year:asc">Старее</option>
+              <option value="milage:asc">Маленький пробег</option>
+              <option value="milage:desc">Большой пробег</option>
+            </select>
+          </div>
+          <div class="examples" aria-label="Примеры поиска">
+            <button type="button" data-query="BMW 330i">BMW 330i</button>
+            <button type="button" data-query="Porsche">Porsche</button>
+            <button type="button" data-query="2020">2020</button>
+          </div>
+        </div>
+        <p id="correction" class="correction" role="status" hidden></p>
+      </div>
+      <!-- Карточки добавляет TypeScript после поиска по объявлениям. -->
+      <ul class="listings" id="listings" aria-label="Результаты поиска"></ul>
+      <p id="empty-list" class="empty-list" hidden>Объявления не найдены.</p>
+      <button class="secondary more" type="button" id="show-more" hidden>Показать ещё</button>
+    </section>
+
+  </main>
+
+  <dialog id="filter-panel" class="filter-panel" aria-labelledby="filter-heading">
+      <div class="dialog-head">
+        <h2 id="filter-heading">Фильтр объявлений</h2>
+        <form method="dialog"><button type="submit" class="secondary">Закрыть</button></form>
+      </div>
+      <form id="filter-form">
+        <div class="filter-fields">
+          <fieldset>
+            <legend>Цена, $</legend>
+            <div class="range-fields">
+              <label>От<input type="number" name="price-min" min="0" step="1" inputmode="numeric"></label>
+              <label>До<input type="number" name="price-max" min="0" step="1" inputmode="numeric"></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Год выпуска</legend>
+            <div class="range-fields">
+              <label>От<input type="number" name="model_year-min" min="0" step="1" inputmode="numeric"></label>
+              <label>До<input type="number" name="model_year-max" min="0" step="1" inputmode="numeric"></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Пробег, миль</legend>
+            <div class="range-fields">
+              <label>От<input type="number" name="milage-min" min="0" step="1" inputmode="numeric"></label>
+              <label>До<input type="number" name="milage-max" min="0" step="1" inputmode="numeric"></label>
+            </div>
+          </fieldset>
+          <div>
+            <label for="filter-fuel">Топливо</label>
+            <select name="fuel" id="filter-fuel"><option value="">Любое</option></select>
+          </div>
+          <div>
+            <label for="filter-gearbox">Коробка передач</label>
+            <select name="gearbox" id="filter-gearbox"><option value="">Любая</option></select>
+          </div>
+          <div>
+            <label for="filter-color">Цвет кузова</label>
+            <select name="color" id="filter-color"><option value="">Любой</option></select>
+          </div>
+          <div>
+            <label for="filter-accident">ДТП и повреждения</label>
+            <select name="accident" id="filter-accident"><option value="">Не важно</option></select>
+          </div>
+          <fieldset class="brand-field">
+            <label for="brand-search">Марка</label>
+            <input id="brand-search" name="brand" type="search" placeholder="Например, BMW" autocomplete="off" spellcheck="false" aria-controls="filter-brands">
+            <ul id="filter-brands" class="brand-suggestions" aria-label="Подходящие марки" hidden></ul>
+            <p id="brands-empty" class="brands-empty" role="status" hidden>Марки не найдены.</p>
+          </fieldset>
+        </div>
+        <p id="filter-error" class="filter-error" role="alert" hidden></p>
+        <div class="filter-actions">
+          <button type="submit" class="primary">Применить</button>
+          <button type="reset" class="secondary">Сбросить фильтр</button>
+        </div>
+      </form>
+  </dialog>
+
+  <!-- Одно всплывающее окно используется для всех автомобилей. -->
+  <dialog id="detail" aria-labelledby="car-title">
+    <div class="dialog-head">
+      <h2 id="car-title"></h2>
+      <form method="dialog"><button type="submit" class="secondary" autofocus>Закрыть</button></form>
+    </div>
+    <figure id="photo-panel" hidden>
+      <img id="car-photo" alt="">
+    </figure>
+    <div class="car-summary">
+      <p id="car-meta"></p>
+      <div class="asking-price"><span>Цена продавца</span><strong id="asking-price"></strong></div>
+    </div>
+    <!-- TypeScript показывает здесь ход расчёта или оценку, которую вернул сервер. -->
+    <button type="button" class="primary analyze" id="analyze">Проанализировать</button>
+    <div id="estimate-status" role="status"></div>
+    <div class="estimate" id="estimate" role="status" hidden>
+      <div><p class="estimate-label" id="verdict"></p><p id="deviation"></p></div>
+      <div><span>Прогноз модели</span><strong id="prediction"></strong></div>
+    </div>
+    <h3 class="specs-heading">Все характеристики</h3>
+    <!-- TypeScript добавляет пары «название поля — значение» для выбранной машины. -->
+    <dl class="specs" id="specs"></dl>
+  </dialog>
+
+  <!-- Шаблон копируется для каждого объявления, которое сейчас показано в сетке. -->
+  <template id="listing-row">
+    <li><button type="button" class="listing" aria-haspopup="dialog">
+      <span class="listing-media"><img alt="" decoding="async" loading="lazy" hidden><span aria-hidden="true">Фото нет</span></span>
+      <span class="listing-body"><strong></strong><small></small><span class="listing-price"></span></span>
+    </button></li>
+  </template>
+  <!-- Flask передаёт каталог как данные. app.ts читает их и создаёт карточки. -->
+  <script type="application/json" id="catalog-data">{{ catalog | tojson }}</script>
+  <noscript><p class="wrap">Для работы каталога включите JavaScript.</p></noscript>
+</body>
+</html>
