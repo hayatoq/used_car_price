@@ -7,7 +7,7 @@ if not defined AUTOPRODAZHI_ENV set "AUTOPRODAZHI_ENV=%LocalAppData%\Autoprodazh
 set "LAB18_ENV=%AUTOPRODAZHI_ENV%"
 
 rem При запуске из ZIP Windows может извлечь только этот скрипт. Проверяем файлы проекта.
-for %%F in (app.py index.html style.css app.js used_cars.csv photos.zip intelligent_system_model.joblib) do (
+for %%F in (app.py catalog.py index.html style.css app.js used_cars.csv photos.zip intelligent_system_model.joblib) do (
     if not exist "%%F" goto extract
 )
 
