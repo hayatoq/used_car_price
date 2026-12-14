@@ -1,4 +1,3 @@
-/* Общие цвета тёмной темы для страницы, карточек и окна. */
 :root {
   color-scheme: dark;
   --page: #101514;
@@ -25,7 +24,6 @@ body, p, h1, h2, h3, figure, dl, dd {
   margin: 0;
 }
 
-/* Пока открыта карточка, прокручивается только окно, а страница остаётся на месте. */
 body:has(dialog[open]) {
   overflow: hidden;
 }
@@ -204,7 +202,7 @@ label {
   line-height: 1.4;
 }
 
-/* Сетка добавляет столько колонок, сколько помещается по ширине. */
+/* Каталог */
 .listings {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
@@ -248,7 +246,6 @@ label {
   font-size: .86rem;
 }
 
-/* Фото заполняет область одинакового размера. Без фото остаётся текст-заглушка. */
 .listing-media img {
   position: absolute;
   inset: 0;
@@ -295,7 +292,7 @@ label {
   min-width: 155px;
 }
 
-/* Форма фильтра открывается поверх каталога. На телефоне поля идут в одну колонку. */
+/* Фильтры */
 dialog.filter-panel {
   width: min(850px, calc(100% - 28px));
   padding: 20px;
@@ -416,7 +413,7 @@ dialog.filter-panel {
   color: #ffcabf;
 }
 
-/* Окно имеет собственную прокрутку. За ним затемняется каталог. */
+/* Карточка автомобиля */
 dialog {
   color: var(--ink);
   background: var(--panel);
@@ -575,7 +572,6 @@ dialog::backdrop {
   background: linear-gradient(to right, var(--outside) 25%, var(--market) 25% 75%, var(--outside) 75%);
 }
 
-/* Метка цены продавца остаётся на шкале даже при большом отклонении. */
 .price-track::after {
   content: '';
   position: absolute;
@@ -621,7 +617,6 @@ dd {
   overflow-wrap: anywhere;
 }
 
-/* На узких экранах показываем две карточки в ряд. */
 @media (max-width: 720px) {
   .wrap {
     width: calc(100% - 26px);

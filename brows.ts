@@ -1,4 +1,34 @@
-const labels = {
+type Listing = {
+    id: number;
+    brand: string;
+    model: string;
+    model_year: number;
+    milage: number;
+    price: number;
+    photo: string | null;
+};
+type CarDetails = Listing & {
+    attributes: [string, string][];
+};
+
+type CatalogPage = {
+    items: Listing[];
+    total: number;
+    matched: number;
+    correction: string;
+    next_offset: number | null;
+};
+
+type Estimate = {
+    predicted: number;
+    lower_price: number;
+    upper_price: number;
+    deviation: number;
+    verdict: string;
+    label: string;
+};
+
+const labels: Record<string, string> = {
     brand: 'Марка',
     model: 'Модель',
     model_year: 'Год выпуска',
@@ -12,87 +42,94 @@ const labels = {
     clean_title: 'Статус документов',
     price: 'Цена продавца',
 };
-// Находит элемент по id. Тип T уточняет, например, что нам нужен input или dialog.
-function element(id) {
-    return document.getElementById(id);
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+    return document.getElementById(id) as T;
 }
+
+async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
+    const response = await fetch(url, {signal});
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
+    return response.json();
+}
+
 const filterData = element('filter-data').textContent ?? '{}';
-const filterOptions = JSON.parse(filterData);
-const input = element('search');
-const sort = element('sort');
-const filterForm = element('filter-form');
-const filterDialog = element('filter-panel');
-const brandSearch = element('brand-search');
+const filterOptions: Record<string, string[]> = JSON.parse(filterData);
+const input = element<HTMLInputElement>('search');
+const sort = element<HTMLSelectElement>('sort');
+const filterForm = element<HTMLFormElement>('filter-form');
+const filterDialog = element<HTMLDialogElement>('filter-panel');
+const brandSearch = element<HTMLInputElement>('brand-search');
 const brandSuggestions = element('filter-brands');
 const brandStatus = element('brands-empty');
 const list = element('listings');
-const dialog = element('detail');
-const analyze = element('analyze');
-const more = element('show-more');
+const dialog = element<HTMLDialogElement>('detail');
+const analyze = element<HTMLButtonElement>('analyze');
+const more = element<HTMLButtonElement>('show-more');
 const result = element('estimate');
 const status = element('estimate-status');
-const template = element('listing-row');
+const template = element<HTMLTemplateElement>('listing-row');
 const usd = new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
     maximumFractionDigits: 0,
 });
 const number = new Intl.NumberFormat('ru-RU');
-const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
-let selected;
-let estimateRequest;
-let catalogRequest;
-let detailsRequest;
-let brandRequest;
-let searchTimer;
-let nextOffset = 0;
+const percent = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 1});
+let selected: CarDetails | undefined;
+let estimateRequest: AbortController | undefined;
+let catalogRequest: AbortController | undefined;
+let detailsRequest: AbortController | undefined;
+let brandRequest: AbortController | undefined;
+let searchTimer: number | undefined;
+let nextOffset: number | null = 0;
 let appliedFilters = new FormData();
-const rangeFields = ['price', 'model_year', 'milage'];
-const categories = ['fuel', 'gearbox', 'color', 'accident'];
+const rangeFields = ['price', 'model_year', 'milage'] as const;
+const categories = ['fuel', 'gearbox', 'color', 'accident'] as const;
 const rangeLabels = {
     price: 'Цена',
     model_year: 'Год выпуска',
     milage: 'Пробег',
 };
-// Заполняет списки фильтра вариантами, которые сформировал сервер.
+
 function fillFilterOptions() {
     for (const category of categories) {
-        const select = element(`filter-${category}`);
+        const select = element<HTMLSelectElement>(`filter-${category}`);
         const values = [...filterOptions[category]].sort((a, b) => a.localeCompare(b, 'ru'));
         for (const value of values) {
             select.add(new Option(value, value));
         }
     }
 }
-// Запрашивает подсказки у Flask и показывает их под полем «Марка».
+
 async function loadBrandSuggestions() {
     brandRequest?.abort();
     brandSuggestions.replaceChildren();
     brandSuggestions.hidden = true;
     brandStatus.hidden = true;
+
     const query = brandSearch.value.trim();
     if (!query) {
         return;
     }
+
     // Устаревший запрос не должен менять подсказки после нового ввода.
     const active = new AbortController();
     brandRequest = active;
-    const parameters = new URLSearchParams({ q: query });
-    let matches;
+    const parameters = new URLSearchParams({q: query});
+    let matches: string[];
     try {
-        const response = await fetch(`/api/brands?${parameters}`, { signal: active.signal });
-        if (!response.ok) {
-            throw new Error('Ошибка загрузки марок');
-        }
-        matches = await response.json();
-    }
-    catch {
+        matches = await getJson<string[]>(`/api/brands?${parameters}`, active.signal);
+    } catch {
         if (!active.signal.aborted) {
             brandStatus.textContent = 'Не удалось загрузить марки.';
             brandStatus.hidden = false;
         }
         return;
     }
+
     if (active.signal.aborted) {
         return;
     }
@@ -101,13 +138,13 @@ async function loadBrandSuggestions() {
         brandStatus.hidden = false;
         return;
     }
+
     brandSuggestions.hidden = false;
     for (const brand of matches) {
         const row = document.createElement('li');
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = brand;
-        // Выбор подставляет полное название и убирает подсказки.
         button.addEventListener('click', () => {
             brandSearch.value = brand;
             brandSuggestions.hidden = true;
@@ -117,19 +154,16 @@ async function loadBrandSuggestions() {
         brandSuggestions.append(row);
     }
 }
-// Пустая граница означает, что по этой стороне диапазон не ограничен.
-function readRanges(data) {
-    return rangeFields.map(field => {
-        const minInput = data.get(`${field}-min`);
-        const maxInput = data.get(`${field}-max`);
-        const min = minInput ? Number(minInput) : -Infinity;
-        const max = maxInput ? Number(maxInput) : Infinity;
-        return { field, min, max };
+
+function invalidRange(data: FormData) {
+    return rangeFields.find(field => {
+        const min = data.get(`${field}-min`);
+        const max = data.get(`${field}-max`);
+        return min && max && Number(min) > Number(max);
     });
 }
-// Заполняет всплывающее окно данными одной машины и открывает его.
-function showCar(car) {
-    // При открытии карточки сбрасываем оценку предыдущей машины и заполняем данные выбранной.
+
+function showCar(car: CarDetails) {
     selected = car;
     result.hidden = true;
     status.textContent = '';
@@ -138,28 +172,26 @@ function showCar(car) {
     element('car-title').textContent = `${car.brand} ${car.model}`;
     element('car-meta').textContent = `${car.model_year} год · ${number.format(car.milage)} миль`;
     element('asking-price').textContent = usd.format(car.price);
-    const picture = element('car-photo');
+
+    const picture = element<HTMLImageElement>('car-photo');
     element('photo-panel').hidden = !car.photo;
     if (car.photo) {
         picture.src = `/photos/${car.photo}.jpg`;
         picture.alt = `Фото модели ${car.brand} ${car.model}`;
-    }
-    else {
+    } else {
         picture.removeAttribute('src');
     }
+
     const rows = car.attributes.map(([field, value]) => {
-        // Превращаем каждую пару «колонка — значение» из CSV в строку характеристик.
         const row = document.createElement('div');
         const title = document.createElement('dt');
         const text = document.createElement('dd');
         title.textContent = Object.hasOwn(labels, field) ? labels[field] : field;
         if (field === 'price') {
             text.textContent = usd.format(car.price);
-        }
-        else if (field === 'milage') {
+        } else if (field === 'milage') {
             text.textContent = `${number.format(car.milage)} миль`;
-        }
-        else {
+        } else {
             text.textContent = value;
         }
         row.append(title, text);
@@ -169,39 +201,34 @@ function showCar(car) {
     dialog.showModal();
     dialog.scrollTop = 0;
 }
-// Показывает состояние загрузки и ошибки рядом с выдачей.
-function catalogStatus(message) {
+
+function catalogStatus(message: string) {
     const output = element('catalog-status');
     output.textContent = message;
     output.hidden = !message;
 }
-// Получает полные характеристики только для выбранного объявления.
-async function openCar(id) {
+
+async function openCar(id: number) {
     detailsRequest?.abort();
     const active = new AbortController();
     detailsRequest = active;
     catalogStatus('Загружаем характеристики…');
     try {
-        const response = await fetch(`/api/catalog/${id}`, { signal: active.signal });
-        if (!response.ok) {
-            throw new Error('Ошибка загрузки карточки');
-        }
-        const car = await response.json();
+        const car = await getJson<CarDetails>(`/api/catalog/${id}`, active.signal);
         if (!active.signal.aborted) {
             catalogStatus('');
             showCar(car);
         }
-    }
-    catch {
+    } catch {
         if (!active.signal.aborted) {
             catalogStatus('Не удалось открыть карточку. Нажмите на неё ещё раз.');
         }
     }
 }
-// Заполняет карточку в сетке краткими данными из результата поиска.
-function listingRow(car) {
-    const row = template.content.cloneNode(true);
-    const thumbnail = row.querySelector('img');
+
+function listingRow(car: Listing) {
+    const row = template.content.cloneNode(true) as DocumentFragment;
+    const thumbnail = row.querySelector('img')!;
     if (car.photo) {
         thumbnail.src = `/photos/${car.photo}.jpg`;
         thumbnail.hidden = false;
@@ -209,41 +236,34 @@ function listingRow(car) {
             thumbnail.hidden = true;
         });
     }
-    const title = row.querySelector('strong');
-    const description = row.querySelector('small');
-    const price = row.querySelector('.listing-price');
+    const title = row.querySelector('strong')!;
+    const description = row.querySelector('small')!;
+    const price = row.querySelector('.listing-price')!;
     const mileage = number.format(car.milage);
     title.textContent = `${car.brand} ${car.model}`;
     description.textContent = `${car.model_year} · ${mileage} миль`;
     price.textContent = usd.format(car.price);
-    row.querySelector('button').addEventListener('click', () => openCar(car.id));
+    row.querySelector('button')!.addEventListener('click', () => openCar(car.id));
     return row;
 }
-// Передаёт запрос, фильтры и сортировку во Flask. Смещение указывает, с какой карточки продолжить выдачу.
-async function loadPage(offset) {
+
+async function loadPage(offset: number) {
     const active = new AbortController();
     catalogRequest = active;
-    const parameters = new URLSearchParams({
-        q: input.value,
-        sort: sort.value,
-        offset: String(offset),
-    });
-    appliedFilters.forEach((value, key) => {
+    const parameters = new URLSearchParams({q: input.value, sort: sort.value, offset: String(offset)});
+    for (const [key, value] of appliedFilters) {
         if (typeof value === 'string' && value) {
             parameters.set(key, value);
         }
-    });
+    }
     catalogStatus('Загружаем объявления…');
     more.disabled = true;
     try {
-        const response = await fetch(`/api/catalog?${parameters}`, { signal: active.signal });
-        if (!response.ok) {
-            throw new Error('Ошибка загрузки каталога');
-        }
-        const page = await response.json();
+        const page = await getJson<CatalogPage>(`/api/catalog?${parameters}`, active.signal);
         if (active.signal.aborted) {
             return;
         }
+
         nextOffset = page.next_offset;
         const matched = number.format(page.matched);
         const total = number.format(page.total);
@@ -256,19 +276,17 @@ async function loadPage(offset) {
             : '';
         more.hidden = nextOffset === null;
         more.textContent = 'Показать ещё';
-        // Первая страница заменяет выдачу, следующие добавляются к уже показанным карточкам.
+
         const rows = page.items.map(listingRow);
         if (offset > 0) {
             const firstNewCard = rows[0]?.querySelector('button');
             list.append(...rows);
             firstNewCard?.focus();
-        }
-        else {
+        } else {
             list.replaceChildren(...rows);
         }
         catalogStatus('');
-    }
-    catch {
+    } catch {
         if (active.signal.aborted) {
             return;
         }
@@ -276,14 +294,13 @@ async function loadPage(offset) {
         nextOffset = offset;
         more.textContent = 'Повторить';
         more.hidden = false;
-    }
-    finally {
+    } finally {
         if (!active.signal.aborted) {
             more.disabled = false;
         }
     }
 }
-// Запрашивает оценку у Flask и управляет состояниями загрузки, результата и ошибки.
+
 async function estimatePrice() {
     if (!selected) {
         return;
@@ -295,16 +312,11 @@ async function estimatePrice() {
     status.textContent = 'Рассчитываем оценку цены.';
     result.hidden = true;
     try {
-        // Передаём Flask номер объявления. Цена и характеристики берутся из CSV на сервере.
-        const response = await fetch(`/api/estimate/${selected.id}`, { signal: active.signal });
-        if (!response.ok) {
-            throw new Error('Ошибка расчёта');
-        }
-        const data = await response.json();
+        const data = await getJson<Estimate>(`/api/estimate/${selected.id}`, active.signal);
         if (active.signal.aborted) {
             return;
         }
-        // CSS использует verdict для цвета, а текст и числа берём из ответа сервера.
+
         result.dataset.verdict = data.verdict;
         element('verdict').textContent = data.label;
         element('prediction').textContent = usd.format(data.predicted);
@@ -317,28 +329,25 @@ async function estimatePrice() {
         const difference = Math.abs(data.deviation);
         if (difference < 0.05) {
             deviation.textContent = 'Цена совпадает с прогнозом';
-        }
-        else {
+        } else {
             const direction = data.deviation > 0 ? 'выше' : 'ниже';
             const displayedPercent = percent.format(difference);
             deviation.textContent = `Цена продавца на ${displayedPercent}% ${direction} прогноза`;
         }
         result.hidden = false;
         status.textContent = '';
-    }
-    catch {
+    } catch {
         if (!active.signal.aborted) {
             status.textContent = 'Не удалось рассчитать цену. Попробуйте ещё раз.';
         }
-    }
-    finally {
+    } finally {
         if (!active.signal.aborted) {
             analyze.disabled = false;
             analyze.textContent = 'Проанализировать';
         }
     }
 }
-// При смене запроса, сортировки или фильтра отменяет старую выдачу и начинает с первой страницы.
+
 function resetSearch(delay = 0) {
     window.clearTimeout(searchTimer);
     catalogRequest?.abort();
@@ -350,12 +359,11 @@ function resetSearch(delay = 0) {
     element('correction').hidden = true;
     if (delay > 0) {
         searchTimer = window.setTimeout(() => loadPage(0), delay);
-    }
-    else {
+    } else {
         void loadPage(0);
     }
 }
-// Клик за границами окна закрывает его, клик внутри оставляет открытым.
+
 dialog.addEventListener('click', event => {
     if (event.target !== dialog) {
         return;
@@ -367,23 +375,19 @@ dialog.addEventListener('click', event => {
         dialog.close();
     }
 });
-// Если окно закрыли во время расчёта, браузер отменяет ожидание ответа.
 dialog.addEventListener('close', () => {
     if (!dialog.open) {
         estimateRequest?.abort();
     }
 });
-// Если крупное фото не загрузилось, скрываем пустое место в окне.
 element('car-photo').addEventListener('error', () => {
     element('photo-panel').hidden = true;
 });
 analyze.addEventListener('click', estimatePrice);
 input.addEventListener('input', () => resetSearch(150));
 sort.addEventListener('change', () => resetSearch());
-// Открываем форму поверх каталога. Escape или «Закрыть» закрывает обычный HTML-диалог.
 element('open-filter').addEventListener('click', () => filterDialog.showModal());
 brandSearch.addEventListener('input', loadBrandSuggestions);
-// Стрелка вниз переводит фокус на первую подсказку. Enter выбирает её прямо из поля.
 brandSearch.addEventListener('keydown', event => {
     const firstSuggestion = brandSuggestions.querySelector('button');
     if (brandSuggestions.hidden || !firstSuggestion) {
@@ -392,29 +396,39 @@ brandSearch.addEventListener('keydown', event => {
     if (event.key === 'ArrowDown') {
         event.preventDefault();
         firstSuggestion.focus();
-    }
-    else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter') {
         event.preventDefault();
         firstSuggestion.click();
     }
 });
-// Применяем настройки после проверки диапазонов и возвращаемся к результатам.
+
+for (const price of filterForm.querySelectorAll<HTMLInputElement>('input[name="price-min"], input[name="price-max"]')) {
+    price.addEventListener('input', () => {
+        price.value = price.value.replace(/^0+(?=\d)/, '');
+    });
+}
+
+for (const year of filterForm.querySelectorAll<HTMLInputElement>('input[name^="model_year-"]')) {
+    year.addEventListener('input', () => {
+        year.value = year.value.replace(/^0+|\D.*$/g, '').slice(0, 4);
+    });
+}
+
 filterForm.addEventListener('submit', event => {
     event.preventDefault();
     const settings = new FormData(filterForm);
-    const ranges = readRanges(settings);
-    const invalid = ranges.find(range => range.min > range.max);
+    const invalid = invalidRange(settings);
     const error = element('filter-error');
     error.hidden = !invalid;
     if (invalid) {
-        error.textContent = `${rangeLabels[invalid.field]} — значение «От» должно быть меньше или равно «До».`;
+        error.textContent = `${rangeLabels[invalid]} — значение «От» должно быть меньше или равно «До».`;
         return;
     }
     appliedFilters = settings;
     resetSearch();
     filterDialog.close();
 });
-// Сброс очищает форму и действующий фильтр. Выбранная сортировка сохраняется.
+
 filterForm.addEventListener('reset', () => {
     appliedFilters = new FormData();
     brandSearch.value = '';
@@ -422,14 +436,12 @@ filterForm.addEventListener('reset', () => {
     element('filter-error').hidden = true;
     resetSearch();
 });
-// Кнопка запрашивает следующую порцию или повторяет запрос после ошибки.
 more.addEventListener('click', () => {
     if (nextOffset !== null) {
         void loadPage(nextOffset);
     }
 });
-// Кнопки с примерами подставляют готовый запрос в обычное поле поиска.
-for (const example of document.querySelectorAll('[data-query]')) {
+for (const example of document.querySelectorAll<HTMLButtonElement>('[data-query]')) {
     example.addEventListener('click', () => {
         input.value = example.dataset.query ?? '';
         input.focus();
@@ -438,4 +450,5 @@ for (const example of document.querySelectorAll('[data-query]')) {
 }
 fillFilterOptions();
 resetSearch();
+
 export {};

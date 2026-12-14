@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Автопродажи</title>
   <link rel="stylesheet" href="{{ url_for('assets', name='style.css') }}">
-  <!-- Браузер загружает app.js, который компилируется из app.ts. -->
-  <script type="module" src="{{ url_for('assets', name='app.js') }}"></script>
+  <script type="module" src="{{ url_for('assets', name='brows.js') }}"></script>
 </head>
 <body>
   <header class="top">
@@ -44,7 +43,6 @@
           >Фильтр</button>
         </div>
         <div class="sort-row">
-          <!-- Значение передаёт TypeScript имя поля и направление сортировки. -->
           <div class="sort-box">
             <label for="sort">Сортировка</label>
             <select id="sort" aria-controls="listings">
@@ -65,7 +63,6 @@
         </div>
         <p id="correction" class="correction" role="status" hidden></p>
       </div>
-      <!-- TypeScript показывает карточки из ответа сервера. -->
       <ul class="listings" id="listings" aria-label="Результаты поиска"></ul>
       <p id="catalog-status" class="empty-list" role="status" hidden></p>
       <p id="empty-list" class="empty-list" hidden>Объявления не найдены.</p>
@@ -100,11 +97,11 @@
             <div class="range-fields">
               <label>
                 От
-                <input type="number" name="model_year-min" min="0" step="1" inputmode="numeric">
+                <input type="number" name="model_year-min" min="{{ min_year }}" max="{{ max_year }}" step="1" inputmode="numeric">
               </label>
               <label>
                 До
-                <input type="number" name="model_year-max" min="0" step="1" inputmode="numeric">
+                <input type="number" name="model_year-max" min="{{ min_year }}" max="{{ max_year }}" step="1" inputmode="numeric">
               </label>
             </div>
           </fieldset>
@@ -169,7 +166,6 @@
       </form>
   </dialog>
 
-  <!-- Одно всплывающее окно используется для всех автомобилей. -->
   <dialog id="detail" aria-labelledby="car-title">
     <div class="dialog-head">
       <h2 id="car-title"></h2>
@@ -187,7 +183,6 @@
         <strong id="asking-price"></strong>
       </div>
     </div>
-    <!-- TypeScript показывает здесь ход расчёта или оценку, которую вернул сервер. -->
     <button type="button" class="primary analyze" id="analyze">Проанализировать</button>
     <div id="estimate-status" role="status"></div>
     <div class="estimate" id="estimate" role="status" hidden>
@@ -211,11 +206,9 @@
       </div>
     </div>
     <h3 class="specs-heading">Все характеристики</h3>
-    <!-- TypeScript добавляет пары «название поля — значение» для выбранной машины. -->
     <dl class="specs" id="specs"></dl>
   </dialog>
 
-  <!-- Шаблон копируется для каждого объявления, которое сейчас показано в сетке. -->
   <template id="listing-row">
     <li>
       <button type="button" class="listing" aria-haspopup="dialog">
@@ -231,7 +224,6 @@
       </button>
     </li>
   </template>
-  <!-- Flask передаёт варианты топлива, коробок, цветов и сведений о ДТП. -->
   <script type="application/json" id="filter-data">{{ filter_options | tojson }}</script>
   <noscript><p class="wrap">Для работы каталога включите JavaScript.</p></noscript>
 </body>

@@ -1,7 +1,6 @@
 import re
 from bisect import bisect_left
 from collections import defaultdict
-from itertools import islice
 
 PAGE_SIZE = 24
 MAX_QUERY_EDITS = 2
@@ -49,48 +48,27 @@ ACCIDENTS = {
 MISSING = 'Не указано'
 
 
-# Приводит запись марки и модели к общему виду: «BMW 330 i» становится «bmw 330i».
 def normalize(text):
-    characters = []
-    for char in text.lower():
-        if char.isalpha() or char in '0123456789':
-            characters.append(char)
-        else:
-            characters.append(' ')
-
-    words = ''.join(characters).split()
-    cleaned = ' '.join(words)
+    text = ''.join(c if c.isalpha() or c in '0123456789' else ' ' for c in text.lower())
+    cleaned = ' '.join(text.split())
     return re.sub(r'\b(\d{1,3}) ([a-z])\b', r'\1\2', cleaned, flags=re.ASCII)
 
 
-# Считает вставки, удаления, замены и перестановки соседних букв.
 def edit_distance(first, second):
-    # Каждая клетка хранит число правок для двух начальных частей слов.
+    # Перестановка соседних букв считается одной правкой.
     costs = [list(range(len(second) + 1))]
-    for row in range(1, len(first) + 1):
-        costs.append([row] + [0] * len(second))
-
-    for row, first_char in enumerate(first, 1):
-        for column, second_char in enumerate(second, 1):
-            delete_cost = costs[row - 1][column] + 1
-            insert_cost = costs[row][column - 1] + 1
-            replacement = 0 if first_char == second_char else 1
-            replace_cost = costs[row - 1][column - 1] + replacement
-            best_cost = min(delete_cost, insert_cost, replace_cost)
-
-            if row > 1 and column > 1:
-                previous_first = first[row - 2]
-                previous_second = second[column - 2]
-                if first_char == previous_second and second_char == previous_first:
-                    swap_cost = costs[row - 2][column - 2] + 1
-                    best_cost = min(best_cost, swap_cost)
-
-            costs[row][column] = best_cost
-
-    return costs[len(first)][len(second)]
+    for i, a in enumerate(first, 1):
+        row = [i]
+        previous = costs[i - 1]
+        for j, b in enumerate(second, 1):
+            cost = min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a != b))
+            if i > 1 and j > 1 and a == second[j - 2] and b == first[i - 2]:
+                cost = min(cost, costs[i - 2][j - 2] + 1)
+            row.append(cost)
+        costs.append(row)
+    return costs[-1][-1]
 
 
-# Находит название категории по первому подходящему правилу.
 def category_name(value, rules, default):
     for pattern, name in rules:
         if re.search(pattern, value, re.I | re.ASCII):
@@ -99,7 +77,6 @@ def category_name(value, rules, default):
     return default
 
 
-# Объединяет сходные значения CSV для фильтра. В карточке сохраняются исходные поля.
 def filter_values(details):
     missing = ('', '–', MISSING, 'not supported')
     fuel = details['fuel_type']
@@ -125,7 +102,6 @@ def filter_values(details):
 
 
 class Catalog:
-    # Один раз строит индекс слов, значения фильтров и порядок для каждой сортировки.
     def __init__(self, cards, attributes):
         self.cards = {card['id']: card for card in cards}
         self.words = {}
@@ -145,7 +121,7 @@ class Catalog:
             for word in words:
                 self.word_ids[word].add(identifier)
 
-            # Для «F-150» сохраняем и слитный код «f150», не теряя поиск по «150».
+            # F-150 можно найти и по «f150», и по «150».
             for prefix, digits in re.findall(r'\b([a-z]+)-([0-9]+)\b', title.lower()):
                 self.word_ids[prefix + digits].add(identifier)
 
@@ -160,26 +136,16 @@ class Catalog:
                 self.filter_ids[field][value].add(identifier)
 
         self.vocabulary = sorted(self.word_ids)
-        self.fuzzy_words = []
-        for word in self.vocabulary:
-            if len(word) >= 3 and word.isalpha():
-                self.fuzzy_words.append(word)
+        self.fuzzy_words = [word for word in self.vocabulary if len(word) >= 3 and word.isalpha()]
 
-        # Каждый порядок сортировки готовится при запуске и переиспользуется в запросах.
         self.order = {'': list(self.cards)}
         for field in RANGE_FIELDS:
-            for direction in ('asc', 'desc'):
-                sort_key = f'{field}:{direction}'
-                descending = direction == 'desc'
-                self.order[sort_key] = sorted(
-                    self.cards,
-                    key=lambda identifier: self.cards[identifier][field],
-                    reverse=descending,
-                )
+            values = {key: card[field] for key, card in self.cards.items()}
+            self.order[f'{field}:asc'] = sorted(values, key=values.get)
+            self.order[f'{field}:desc'] = sorted(values, key=values.get, reverse=True)
 
         self.options = {field: list(index) for field, index in self.filter_ids.items()}
 
-    # Ищет введённый текст в названиях марок из каталога.
     def matching_brands(self, query):
         query = query.lower()
         if not query:
@@ -188,7 +154,6 @@ class Catalog:
         matches = [name for name in self.brand_ids if query in name.lower()]
         return sorted(matches, key=str.lower)
 
-    # Ищет год целиком, код модели целиком, обычные слова по началу.
     def exact_ids(self, term):
         if re.fullmatch(r'[0-9]{4}', term):
             # Четыре цифры могут быть годом выпуска или частью модели (RAM 1500).
@@ -196,11 +161,12 @@ class Catalog:
         if re.search(r'[a-z][0-9]|[0-9][a-z]', term):
             return self.word_ids.get(term, set())
 
-        # В отсортированном словаре слова с одинаковым началом идут подряд.
         start = bisect_left(self.vocabulary, term)
-        end = bisect_left(self.vocabulary, term + '\U0010ffff')
         matches = set()
-        for word in self.vocabulary[start:end]:
+        for i in range(start, len(self.vocabulary)):
+            word = self.vocabulary[i]
+            if not word.startswith(term):
+                break
             matches.update(self.word_ids[word])
 
         if re.fullmatch(r'[0-9]{1,3}', term):
@@ -209,7 +175,6 @@ class Catalog:
                     matches.update(identifiers)
         return matches
 
-    # При опечатке сравнивает слово один раз с каждым подходящим словом словаря.
     def spelling_distances(self, term):
         if len(term) < 3 or not term.isalpha():
             return {}
@@ -217,8 +182,7 @@ class Catalog:
         limit = 1 if len(term) < 5 else 2
         distances = {}
         for word in self.fuzzy_words:
-            length_difference = abs(len(word) - len(term))
-            if length_difference > limit:
+            if abs(len(word) - len(term)) > limit:
                 continue
 
             distance = edit_distance(term, word)
@@ -227,7 +191,7 @@ class Catalog:
 
         return distances
 
-    # Сначала ищет прямые совпадения. При опечатке выбирает объявления с минимумом правок.
+    # Исправляем опечатки только при отсутствии точных совпадений.
     def search(self, query):
         terms = normalize(query).split()
         if not terms:
@@ -240,51 +204,38 @@ class Catalog:
         if exact_matches:
             return exact_matches, ''
 
-        # В кандидаты попадают объявления, где есть совпадение для каждого слова запроса.
-        distances_by_term = []
-        candidates_by_term = []
-        for term, exact_ids in zip(terms, exact_by_term):
+        candidates = set(self.cards)
+        variants = []
+        for term, exact in zip(terms, exact_by_term):
             distances = self.spelling_distances(term)
-            distances_by_term.append(distances)
-
-            candidate_ids = exact_ids.copy()
+            matches = exact.copy()
             for word in distances:
-                candidate_ids.update(self.word_ids[word])
-            candidates_by_term.append(candidate_ids)
+                matches.update(self.word_ids[word])
+            candidates.intersection_update(matches)
+            if not candidates:
+                return set(), ''
+            variants.append((term, exact, distances))
 
-        candidates = set.intersection(*candidates_by_term)
-        best_score = MAX_QUERY_EDITS
-        found = set()
-        corrections = set()
-
-        for identifier in candidates:
+        results = defaultdict(dict)
+        for car_id in candidates:
             score = 0
             corrected = []
-            for term, exact_ids, distances in zip(terms, exact_by_term, distances_by_term):
+            for term, exact, distances in variants:
                 word = term
-                if identifier not in exact_ids:
-                    spellings = [value for value in self.words[identifier] if value in distances]
-                    word = min(spellings, key=distances.get)
+                if car_id not in exact:
+                    words = [w for w in self.words[car_id] if w in distances]
+                    word = min(words, key=distances.get)
                     score += distances[word]
                 corrected.append(self.brand_spelling.get(word, word))
+            if score <= MAX_QUERY_EDITS:
+                results[score][car_id] = ' '.join(corrected)
 
-            if score > best_score:
-                continue
-            if score < best_score:
-                best_score = score
-                found.clear()
-                corrections.clear()
+        if not results:
+            return set(), ''
+        best = results[min(results)]
+        corrections = set(best.values())
+        return set(best), corrections.pop() if len(corrections) == 1 else ''
 
-            found.add(identifier)
-            corrections.add(' '.join(corrected))
-
-        correction = ''
-        if len(corrections) == 1:
-            correction = next(iter(corrections))
-
-        return found, correction
-
-    # Собирает пересечение фильтров, считает совпадения и отдаёт до 24 карточек.
     def page(self, query, sort, offset, brand, categories, ranges):
         matches, correction = self.search(query)
         if brand:
@@ -294,8 +245,7 @@ class Catalog:
             matches = matches & brand_matches
 
         for field, value in categories.items():
-            category_matches = self.filter_ids[field].get(value, set())
-            matches = matches & category_matches
+            matches = matches & self.filter_ids[field].get(value, set())
 
         for field, lower_bound, upper_bound in ranges:
             matches = {
@@ -304,26 +254,12 @@ class Catalog:
             }
 
         ordered = self.order.get(sort, self.order[''])
-        matched_count = len(matches)
+        ids = [car_id for car_id in ordered if car_id in matches]
         end = offset + PAGE_SIZE
-        if matched_count == len(self.cards):
-            page_ids = ordered[offset:end]
-        elif offset >= matched_count:
-            page_ids = []
-        else:
-            ordered_matches = (identifier for identifier in ordered if identifier in matches)
-            page_ids = islice(ordered_matches, offset, end)
-
-        items = [self.cards[identifier] for identifier in page_ids]
-        position_after_page = offset + len(items)
-        next_offset = None
-        if position_after_page < matched_count:
-            next_offset = position_after_page
-
         return {
-            'items': items,
+            'items': [self.cards[car_id] for car_id in ids[offset:end]],
             'total': len(self.cards),
-            'matched': matched_count,
+            'matched': len(ids),
             'correction': correction,
-            'next_offset': next_offset,
+            'next_offset': end if end < len(ids) else None,
         }
